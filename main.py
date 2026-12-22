@@ -1,20 +1,27 @@
 import os
+import sys
 import telebot
 from telebot import types
 from dotenv import load_dotenv
 import fal_client
 
-# Загружаем секретный FAL_KEY из файла .env (ищем в текущей папке и в /app/data/.env)
 load_dotenv()
 load_dotenv("/app/data/.env")
 
-BOT_TOKEN = os.getenv("BOT_TOKEN")
+BOT_TOKEN = os.getenv("BOT_TOKEN") or os.getenv("TOKEN") or os.getenv("TELEGRAM_TOKEN")
 SUPPORT_USERNAME = "@FotoMultik_help_bot"
+
+print("=== ЗАПУСК БОТА ===", flush=True)
+print(f"BOT_TOKEN найден: {'ДА' if BOT_TOKEN else 'НЕТ!'}", flush=True)
+print(f"FAL_KEY найден: {'ДА' if os.getenv('FAL_KEY') else 'НЕТ!'}", flush=True)
+
+if not BOT_TOKEN:
+    print("ОШИБКА: Токен бота не найден в настройках сервера!", flush=True)
+    sys.exit(1)
 
 bot = telebot.TeleBot(BOT_TOKEN)
 user_data = {}
 
-# Темы мультфильмов: (Название для кнопки, описание сцены на английском для нейросети)
 THEMES = [
     ("🎄 Новогодняя сказка", "magical snowy Christmas village with glowing decorated Christmas tree, warm golden lights, falling snowflakes, festive winter magic"),
     ("🎅 Поздравление от Деда Мороза", "cozy wooden workshop of Santa Claus at the North Pole, glowing fireplace, wrapped gifts, snow outside the window, festive holiday atmosphere"),
@@ -127,7 +134,6 @@ def get_photo(message):
         msg = bot.send_message(message.chat.id, "📸 Пожалуйста, отправьте именно фотографию (как картинку, не файлом).")
         bot.register_next_step_handler(msg, get_photo)
         return
-    # Сохраняем ID самого качественного фото
     file_id = message.photo[-1].file_id
     user_data.setdefault(message.chat.id, {})["photo_id"] = file_id
 
@@ -159,7 +165,6 @@ def get_theme(call):
     info["theme"] = title
     info["scene_prompt"] = scene_prompt
 
-    # Если запущено через секретную команду /test — сразу запускаем генерацию!
     if info.get("test_mode"):
         bot.answer_callback_query(call.id)
         run_ai_generation(call.message.chat.id)
@@ -214,4 +219,3 @@ def run_ai_generation(chat_id):
     info = user_data.get(chat_id, {})
     photo_id = info.get("photo_id")
     name = info.get("name", "Герой")
-    theme_title = info.get("theme", "🎄 Новогодняя сказка")
