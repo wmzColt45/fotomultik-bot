@@ -1,27 +1,33 @@
 import os
 import telebot
 from telebot import types
+from dotenv import load_dotenv
+import fal_client
 
-# Токен подтягивается автоматически из раздела "Переменные окружения" на Bothost
+# Загружаем секретный FAL_KEY из файла .env (ищем в текущей папке и в /app/data/.env)
+load_dotenv()
+load_dotenv("/app/data/.env")
+
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 SUPPORT_USERNAME = "@FotoMultik_help_bot"
 
 bot = telebot.TeleBot(BOT_TOKEN)
 user_data = {}
 
+# Темы мультфильмов: (Название для кнопки, описание сцены на английском для нейросети)
 THEMES = [
-    "🎄 Новогодняя сказка",
-    "🎅 Поздравление от Деда Мороза",
-    "🦖 Мир динозавров",
-    "🚀 Космос",
-    "🐠 Подводный мир",
-    "🏰 Волшебный замок",
-    "🤖 Друг-робот",
-    "🌲 Тайна леса",
-    "🦸 Супергерой",
-    "🧸 Ожившие игрушки",
-    "🏎 Большие гонки",
-    "🎂 День рождения"
+    ("🎄 Новогодняя сказка", "magical snowy Christmas village with glowing decorated Christmas tree, warm golden lights, falling snowflakes, festive winter magic"),
+    ("🎅 Поздравление от Деда Мороза", "cozy wooden workshop of Santa Claus at the North Pole, glowing fireplace, wrapped gifts, snow outside the window, festive holiday atmosphere"),
+    ("🦖 Мир динозавров", "lush prehistoric jungle with friendly cute baby dinosaurs, giant ferns, warm sunlight beams, adventure atmosphere"),
+    ("🚀 Космос", "colorful outer space adventure inside a futuristic glass spaceship cockpit, glowing stars, colorful nebulae and planets outside"),
+    ("🐠 Подводный мир", "vibrant magical underwater coral reef with glowing jellyfish, colorful tropical fish, sunbeams piercing through crystal blue water"),
+    ("🏰 Волшебный замок", "fairytale enchanted castle courtyard with floating glowing lanterns, magical sparkles, majestic towers under a starry twilight sky"),
+    ("🤖 Друг-робот", "bright futuristic high-tech city park with a cute friendly helper robot companion, sunny sky, joyful sci-fi adventure"),
+    ("🌲 Тайна леса", "enchanted glowing fairy forest with giant luminous mushrooms, fireflies, cute woodland animals, magical golden hour light"),
+    ("🦸 Супергерой", "heroic rooftop above a bright colorful cartoon metropolis at sunset, fluttering cape, glowing energy sparks, epic adventure"),
+    ("🧸 Ожившие игрушки", "cozy sunlit children playroom where colorful toys and teddy bears come to life, magical sparkles, warm joyful mood"),
+    ("🏎 Большие гонки", "exciting colorful cartoon race track with confetti, checkered flags, bright sunny stadium, dynamic speed"),
+    ("🎂 День рождения", "festive birthday celebration hall with floating colorful balloons, glowing birthday cake with sparklers, confetti in the air")
 ]
 
 def main_menu_kb():
@@ -33,6 +39,7 @@ def main_menu_kb():
 
 @bot.message_handler(commands=['start'])
 def cmd_start(message):
+    user_data.setdefault(message.chat.id, {})["test_mode"] = False
     kb = types.InlineKeyboardMarkup()
     kb.add(types.InlineKeyboardButton("✅ Согласен, продолжить", callback_data="agree"))
     bot.send_message(
@@ -45,6 +52,17 @@ def cmd_start(message):
         reply_markup=kb,
         parse_mode="HTML"
     )
+
+@bot.message_handler(commands=['test'])
+def cmd_test(message):
+    user_data[message.chat.id] = {"test_mode": True}
+    msg = bot.send_message(
+        message.chat.id,
+        "🧪 <b>Режим администратора активирован!</b>\n\n"
+        "📸 Пришлите портретную фотографию (лицо крупным планом, хорошее освещение) для бесплатной тестовой генерации 3D-мультика.",
+        parse_mode="HTML"
+    )
+    bot.register_next_step_handler(msg, get_photo)
 
 @bot.message_handler(commands=['delete'])
 def cmd_delete(message):
@@ -95,6 +113,7 @@ def show_orders(call):
 
 @bot.callback_query_handler(func=lambda call: call.data == "new_cartoon")
 def start_order(call):
+    user_data.setdefault(call.message.chat.id, {})["test_mode"] = False
     msg = bot.send_message(
         call.message.chat.id,
         "📸 <b>Шаг 1 из 4.</b> Пришлите портретную фотографию героя (хорошее освещение, лицо крупным планом, без очков).",
@@ -108,6 +127,10 @@ def get_photo(message):
         msg = bot.send_message(message.chat.id, "📸 Пожалуйста, отправьте именно фотографию (как картинку, не файлом).")
         bot.register_next_step_handler(msg, get_photo)
         return
+    # Сохраняем ID самого качественного фото
+    file_id = message.photo[-1].file_id
+    user_data.setdefault(message.chat.id, {})["photo_id"] = file_id
+
     msg = bot.send_message(
         message.chat.id,
         "✏️ <b>Шаг 2 из 4.</b> Как зовут героя? Напишите имя (до 30 символов).",
@@ -116,10 +139,10 @@ def get_photo(message):
     bot.register_next_step_handler(msg, get_name)
 
 def get_name(message):
-    user_data[message.chat.id] = {"name": (message.text or "Герой")[:30]}
+    user_data.setdefault(message.chat.id, {})["name"] = (message.text or "Герой")[:30]
     kb = types.InlineKeyboardMarkup()
-    for i, t in enumerate(THEMES):
-        kb.add(types.InlineKeyboardButton(t, callback_data=f"theme_{i}"))
+    for i, (title, _) in enumerate(THEMES):
+        kb.add(types.InlineKeyboardButton(title, callback_data=f"theme_{i}"))
     kb.add(types.InlineKeyboardButton("🏠 Главное меню", callback_data="main_menu"))
     bot.send_message(
         message.chat.id,
@@ -131,7 +154,17 @@ def get_name(message):
 @bot.callback_query_handler(func=lambda call: call.data.startswith("theme_"))
 def get_theme(call):
     idx = int(call.data.split("_")[1])
-    user_data.setdefault(call.message.chat.id, {})["theme"] = THEMES[idx]
+    title, scene_prompt = THEMES[idx]
+    info = user_data.setdefault(call.message.chat.id, {})
+    info["theme"] = title
+    info["scene_prompt"] = scene_prompt
+
+    # Если запущено через секретную команду /test — сразу запускаем генерацию!
+    if info.get("test_mode"):
+        bot.answer_callback_query(call.id)
+        run_ai_generation(call.message.chat.id)
+        return
+
     kb = types.InlineKeyboardMarkup()
     kb.add(types.InlineKeyboardButton("🎬 15 секунд (мини-ролик) — 490 ₽", callback_data="pay_15"))
     kb.add(types.InlineKeyboardButton("🔥 60 секунд (сюжет + озвучка) — 1 290 ₽", callback_data="pay_60"))
@@ -147,7 +180,7 @@ def get_theme(call):
 
 @bot.callback_query_handler(func=lambda call: call.data.startswith("pay_"))
 def confirm_order(call):
-    info = user_data.get(call.message.chat.id, {"name": "Герой", "theme": "Новогодняя сказка"})
+    info = user_data.get(call.message.chat.id, {"name": "Герой", "theme": "🎄 Новогодняя сказка"})
     prices = {
         "pay_15": ("15 секунд (мини-ролик)", "490 ₽"),
         "pay_60": ("60 секунд (сюжет + озвучка)", "1 290 ₽"),
@@ -177,4 +210,8 @@ def checkout_demo(call):
         show_alert=True
     )
 
-bot.infinity_polling()
+def run_ai_generation(chat_id):
+    info = user_data.get(chat_id, {})
+    photo_id = info.get("photo_id")
+    name = info.get("name", "Герой")
+    theme_title = info.get("theme", "🎄 Новогодняя сказка")
