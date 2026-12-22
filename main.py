@@ -21,6 +21,24 @@ if not BOT_TOKEN:
 bot = telebot.TeleBot(BOT_TOKEN)
 user_data = {}
 
+@bot.message_handler(commands=['setkey'])
+def cmd_setkey(message):
+    parts = message.text.split(maxsplit=1)
+    if len(parts) < 2 or not parts[1].strip().startswith("fal_"):
+        bot.send_message(message.chat.id, "⚠️ Отправьте команду в формате:\n/setkey ваш_ключ_fal_sk_...")
+        return
+    key_val = parts[1].strip()
+    os.environ["FAL_KEY"] = key_val
+    os.makedirs("/app/data", exist_ok=True)
+    with open("/app/data/.env", "w", encoding="utf-8") as f:
+        f.write(f"FAL_KEY={key_val}\n")
+    try:
+        bot.delete_message(message.chat.id, message.message_id)
+    except Exception:
+        pass
+    bot.send_message(message.chat.id, "✅ Ключ FAL_KEY успешно сохранён! Теперь отправьте /test")
+
+
 THEMES = [
     ("🎄 Новогодняя сказка", "magical snowy Christmas village with glowing decorated Christmas tree, warm golden lights, falling snowflakes"),
     ("🎅 Поздравление от Деда Мороза", "cozy wooden workshop of Santa Claus at the North Pole, glowing fireplace, wrapped gifts, snow outside"),
