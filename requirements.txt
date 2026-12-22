@@ -1,1 +1,3 @@
 pyTelegramBotAPI
+fal-client
+python-dotenv
