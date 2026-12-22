@@ -4,7 +4,7 @@ from telebot import types
 
 # Токен подтягивается автоматически из раздела "Переменные окружения" на Bothost
 BOT_TOKEN = os.getenv("BOT_TOKEN")
-SUPPORT_USERNAME = "@SUPPORT_USERNAME = "@FotoMultik_help_bot"
+SUPPORT_USERNAME = "@FotoMultik_help_bot"
 "  # Замените на ваш @username в Telegram
 
 bot = telebot.TeleBot(BOT_TOKEN)
