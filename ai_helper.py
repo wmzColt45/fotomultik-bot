@@ -1,7 +1,6 @@
 import os
 import time
 import threading
-import requests
 import fal_client
 from story_service import wait_fal_job, build_story_and_voice
 
@@ -51,9 +50,11 @@ def generate_cartoon_video(bot, chat_id, photo_id, name, theme_title, scene_prom
     threading.Thread(target=progress_watcher, daemon=True).start()
 
     try:
+        print(f"[1/5] Загружаем фото для {name}...", flush=True)
         file_info = bot.get_file(photo_id)
         photo_url = fal_client.upload(bot.download_file(file_info.file_path), "image/jpeg")
 
+        print("[2/5] Сценарий и озвучка...", flush=True)
         story = build_story_and_voice(photo_url, name, theme_title, scene_prompt, outfit_prompt, num_scenes, target_words, chat_id)
         name_gen = story["name_gen"]
         state["name_gen"] = name_gen
@@ -63,7 +64,8 @@ def generate_cartoon_video(bot, chat_id, photo_id, name, theme_title, scene_prom
         audio_url = story["audio_url"]
 
         state["step"] = f"🎨 Создаём 3D-образ {name_gen} (кадр 1 из {num_scenes})"
-        state["pct"] = 35
+        state["pct"] = 30
+        print("[3/5] Рисуем 3D-образ героя...", flush=True)
         first_prompt = (
             f"Transform the exact person in this photo into a 3D Pixar Disney animated movie character. "
             f"Strictly preserve their exact face, age, gender, eye shape, nose, smile, hair color and hairstyle so they are 100% recognizable. "
@@ -77,7 +79,8 @@ def generate_cartoon_video(bot, chat_id, photo_id, name, theme_title, scene_prom
         frame_urls = [ref_3d_url]
         for idx in range(1, len(scenes_en)):
             state["step"] = f"🎨 Рисуем сцену {idx + 1} из {num_scenes} с сохранением лица {name_gen}"
-            state["pct"] = 40 + idx * 10
+            state["pct"] = 35 + idx * 10
+            print(f"[3/5] Рисуем кадр {idx + 1}...", flush=True)
             next_prompt = (
                 f"Keep the exact same 3D animated character from the first reference image (identical face, age, hair, outfit: {outfit_prompt}) "
                 f"and continuity from the second reference image. Action: {scenes_en[idx]}. Setting: {scene_prompt}. Style: {style_bible}"
@@ -85,19 +88,20 @@ def generate_cartoon_video(bot, chat_id, photo_id, name, theme_title, scene_prom
             f_res = wait_fal_job(fal_client.submit("fal-ai/nano-banana-2/edit", arguments={"prompt": next_prompt, "image_urls": [ref_3d_url, frame_urls[-1]], "aspect_ratio": aspect}), 120)
             frame_urls.append(f_res["images"][0]["url"])
 
-        state["step"] = f"🎬 Оживляем все {len(frame_urls)} сцен в 3D-студии"
-        state["pct"] = 75
-        handlers = [
-            fal_client.submit("fal-ai/bytedance/seedance/v1/lite/image-to-video", arguments={
-                "prompt": f"3D Pixar animation, {scenes_en[i]}, lively facial expressions, character smiling and moving naturally, smooth camera",
-                "image_url": u, "duration": "5", "aspect_ratio": aspect, "resolution": "720p"
+        clip_urls = []
+        for idx, f_url in enumerate(frame_urls):
+            state["step"] = f"🎬 Оживляем сцену {idx + 1} из {len(frame_urls)} в 3D-студии"
+            state["pct"] = 60 + idx * 10
+            print(f"[4/5] Оживляем сцену {idx + 1}...", flush=True)
+            v_h = fal_client.submit("fal-ai/bytedance/seedance/v1/lite/image-to-video", arguments={
+                "prompt": f"3D Pixar animation, {scenes_en[idx]}, lively facial expressions, character smiling and moving naturally, smooth camera",
+                "image_url": f_url, "duration": "5", "aspect_ratio": aspect, "resolution": "480p"
             })
-            for i, u in enumerate(frame_urls)
-        ]
-        clip_urls = [wait_fal_job(h, 240)["video"]["url"] for h in handlers]
+            clip_urls.append(wait_fal_job(v_h, 240)["video"]["url"])
 
         state["step"] = "🎞 Склеиваем сцены и накладываем озвучку"
         state["pct"] = 95
+        print("[5/5] Финальный монтаж FFmpeg...", flush=True)
         keyframes = [{"url": u, "timestamp": i * 5000, "duration": 5000} for i, u in enumerate(clip_urls)]
         compose_res = wait_fal_job(fal_client.submit("fal-ai/ffmpeg-api/compose", arguments={
             "tracks": [
@@ -106,9 +110,15 @@ def generate_cartoon_video(bot, chat_id, photo_id, name, theme_title, scene_prom
             ]
         }), 120)
 
-        video_bytes = requests.get(compose_res["video_url"]).content
+        final_video_url = compose_res["video_url"]
         state["done"] = True
-        bot.send_video(chat_id, video_bytes, caption=f"🎉 Ваш персональный 3D-мультфильм «{theme_title}» для {name_gen} готов!", supports_streaming=True, reply_markup=menu_kb)
+        bot.send_video(
+            chat_id,
+            final_video_url,
+            caption=f"🎉 Ваш персональный 3D-мультфильм «{theme_title}» для {name_gen} готов!",
+            supports_streaming=True,
+            reply_markup=menu_kb
+        )
         try:
             bot.delete_message(chat_id, status_msg.message_id)
         except Exception:
@@ -116,4 +126,5 @@ def generate_cartoon_video(bot, chat_id, photo_id, name, theme_title, scene_prom
 
     except Exception as e:
         state["done"] = True
+        print(f"ОШИБКА ГЕНЕРАЦИИ: {e}", flush=True)
         bot.send_message(chat_id, f"⚠️ Ошибка при сборке мультфильма:\n{str(e)}")
