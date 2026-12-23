@@ -1,3 +1,5 @@
 pyTelegramBotAPI
 fal-client
 python-dotenv
+requests
+edge-tts
