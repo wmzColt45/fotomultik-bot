@@ -1,9 +1,6 @@
-import os
 import json
 import time
-import asyncio
 import fal_client
-import edge_tts
 
 def wait_fal_job(handler, timeout_sec=180):
     deadline = time.time() + timeout_sec
@@ -12,11 +9,7 @@ def wait_fal_job(handler, timeout_sec=180):
         if isinstance(status, fal_client.Completed):
             return handler.get()
         time.sleep(3)
-    raise TimeoutError(f"Сервер нейросети не ответил за {timeout_sec} сек. Попробуйте через минуту.")
-
-async def _make_voice(text, out_path):
-    communicate = edge_tts.Communicate(text, "ru-RU-SvetlanaNeural", rate="-4%")
-    await communicate.save(out_path)
+    raise TimeoutError(f"Сервер нейросети не ответил за {timeout_sec} сек.")
 
 def build_story_and_voice(photo_url, name, theme_title, scene_prompt, outfit_prompt, num_scenes, target_words, chat_id):
     story_prompt = (
@@ -38,13 +31,19 @@ def build_story_and_voice(photo_url, name, theme_title, scene_prompt, outfit_pro
     llm_res = wait_fal_job(llm_h, timeout_sec=60)
     raw_text = llm_res.get("output", "").replace("```json", "").replace("```", "").strip()
     data = json.loads(raw_text)
-
     narration_ru = data["narration_ru"]
-    voice_file = f"/tmp/voice_{chat_id}_{int(time.time())}.mp3"
-    asyncio.run(_make_voice(narration_ru, voice_file))
-    with open(voice_file, "rb") as vf:
-        audio_url = fal_client.upload(vf.read(), "audio/mpeg")
-    os.remove(voice_file)
+
+    # Быстрая озвучка через Turbo-движок Fal.ai с жёстким лимитом 40 секунд (не может зависнуть!)
+    tts_h = fal_client.submit(
+        "fal-ai/minimax/speech-02-turbo",
+        arguments={
+            "text": narration_ru,
+            "voice_setting": {"voice_id": "Russian_BrightHeroine", "speed": 1.0, "vol": 1.0},
+            "language_boost": "Russian"
+        }
+    )
+    tts_res = wait_fal_job(tts_h, timeout_sec=40)
+    audio_url = tts_res["audio"]["url"]
 
     return {
         "name_gen": data.get("name_genitive", name),
