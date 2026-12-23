@@ -160,7 +160,7 @@ def get_aspect(call):
     info = user_data.setdefault(call.message.chat.id, {})
     info["aspect"] = aspect
 
-        if info.get("test_mode"):
+    if info.get("test_mode"):
         bot.answer_callback_query(call.id)
         threading.Thread(
             target=generate_cartoon_video,
