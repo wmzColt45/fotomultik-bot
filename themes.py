@@ -7,7 +7,7 @@ THEMES = [
     ("🏰 Волшебный замок", "fairytale enchanted castle courtyard with one cute small friendly turquoise baby dragon companion, floating lanterns, magical sparkles", "royal fairytale adventure tunic and cloak"),
     ("🤖 Друг-робот", "bright futuristic high-tech city park with one cute small round white-and-blue helper robot companion, sunny sky", "stylish modern futuristic jacket with glowing badges"),
     ("🌲 Тайна леса", "enchanted glowing fairy forest with one cute little red fox companion, luminous mushrooms, warm sunbeams", "forest explorer olive jacket, small compass medallion, backpack"),
-    ("🦸 Супергерой", "heroic rooftop above bright colorful cartoon metropolis at sunset, accompanied by one cute small round flying silver-and-blue helper robot companion", "bright blue and red superhero suit with flowing cape"),
+    ("🦸 Супергерой", "heroic rooftop above bright colorful cartoon metropolis at sunset, accompanied by one cute small round flying silver-and-blue helper robot companion", "bright blue and red superhero suit with golden emblem and flowing red cape, completely bare face with NO mask and NO helmet"),
     ("🧸 Ожившие игрушки", "cozy sunlit magical playroom where one cute plush brown teddy bear companion comes to life, golden sparkles", "bright colorful casual adventure clothes"),
     ("🏎 Большие гонки", "exciting colorful cartoon race track with confetti, checkered flags, one cute little racing puppy mascot companion, sunny stadium", "professional colorful race car driver suit"),
     ("🎂 День рождения", "festive magical birthday hall with floating balloons, one cute small golden puppy companion in a party hat, glowing birthday cake with sparklers", "festive celebratory party outfit")
