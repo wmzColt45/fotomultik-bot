@@ -42,17 +42,19 @@ def wait_fal_job(handler, timeout_sec=180, bot=None, chat_id=None, msg_id=None, 
     raise TimeoutError(f"Сервер нейросети не ответил за {timeout_sec} сек.")
 
 def build_story_and_voice(photo_url, name, theme_title, scene_prompt, outfit_prompt, num_scenes, target_words, bot, chat_id, msg_id, state):
+    strict_words = max(22, int(num_scenes * 5 * 1.75))
     story_prompt = (
         f"Ты режиссёр студии Pixar/Disney. Изучи человека на фото: определи точный возраст "
-        f"(малыш, школьник, подросток или взрослый), пол, причёску и черты лица. "
+        f"(малыш, школьник, подросток или взрослый), пол ('male' если мужчина/мальчик или 'female' если женщина/девушка), причёску и черты лица. "
         f"Имя героя в именительном падеже: {name}. Тема мультфильма: {theme_title}. "
-        f"1) Просклоняй имя '{name}' в родительный падеж (для кого?: Михаил -> Михаила, Анна -> Анны, Артём -> Артёма) в поле name_genitive. "
-        f"2) Напиши добрый сценарий на русском языке (ровно {target_words} слов), адаптированный строго под возраст и пол человека на фото, "
-        f"обязательно с репликой сказочного друга и обращением к герою по имени (например: 'Спасибо тебе, {name}!' или 'Вперёд, {name}!'). "
-        f"3) Составь описание стиля (style_bible_en) и раскадровку из ровно {num_scenes} сцен на английском (scenes_en) "
-        f"в мире: {scene_prompt}, где герой одет в: {outfit_prompt}. "
+        f"1) Укажи пол человека с фото в поле voice_gender ('male' или 'female'). "
+        f"2) Просклоняй имя '{name}' в родительный падеж (для кого?: Михаил -> Михаила, Анна -> Анны) в поле name_genitive. "
+        f"3) Напиши добрый законченный сценарий на русском языке длиной СТРОГО {strict_words} слов (не длиннее, чтобы диктор успел закончить за {num_scenes * 5} секунд с запасом!), "
+        f"адаптированный под возраст человека на фото! В сюжете должен участвовать ТОЛЬКО тот спутник, который указан в описании мира: ({scene_prompt}). Никаких других существ не придумывай! "
+        f"Обязательно включи реплику этого спутника с обращением к герою по имени (например: 'Вперёд, {name}!' или 'Спасибо тебе, {name}!'). "
+        f"4) Составь описание стиля (style_bible_en) и раскадровку из ровно {num_scenes} сцен на английском (scenes_en), сохраняя того же самого спутника в каждой сцене. "
         f"Верни СТРОГО чистый JSON без markdown:\n"
-        f'{{"name_genitive": "Михаила", "narration_ru": "текст", "style_bible_en": "Pixar 3D style", "scenes_en": ["s1", "s2", "s3"]}}'
+        f'{{"voice_gender": "male", "name_genitive": "Михаила", "narration_ru": "текст", "style_bible_en": "Pixar 3D style", "scenes_en": ["s1", "s2", "s3"]}}'
     )
     llm_h = fal_client.submit(
         "fal-ai/any-llm/vision",
@@ -62,6 +64,9 @@ def build_story_and_voice(photo_url, name, theme_title, scene_prompt, outfit_pro
     raw_text = llm_res.get("output", "").replace("```json", "").replace("```", "").strip()
     data = json.loads(raw_text)
     narration_ru = data["narration_ru"]
+    gender = data.get("voice_gender", "female")
+    voice_id = "Russian_ReliableMan" if gender == "male" else "Russian_BrightHeroine"
+
     state["name_gen"] = data.get("name_genitive", name)
     state["step"] = "🎙 Записываем тёплый голос рассказчика на русском языке"
     state["pct"] = 25
@@ -70,7 +75,7 @@ def build_story_and_voice(photo_url, name, theme_title, scene_prompt, outfit_pro
         "fal-ai/minimax/speech-02-turbo",
         arguments={
             "text": narration_ru,
-            "voice_setting": {"voice_id": "Russian_BrightHeroine", "speed": 1.0, "vol": 1.0},
+            "voice_setting": {"voice_id": voice_id, "speed": 1.02, "vol": 1.0},
             "language_boost": "Russian"
         }
     )
