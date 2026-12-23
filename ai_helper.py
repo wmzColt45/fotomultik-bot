@@ -10,7 +10,6 @@ def generate_cartoon_video(bot, chat_id, photo_id, name, theme_title, scene_prom
 
     num_scenes = max(3, duration_sec // 5)
     target_words = int(duration_sec * 2.3)
-    img_size = "1536x1024" if aspect == "16:9" else "1024x1536"
 
     status_msg = bot.send_message(
         chat_id,
@@ -49,7 +48,7 @@ def generate_cartoon_video(bot, chat_id, photo_id, name, theme_title, scene_prom
         style_bible = story_data.get("style_bible_en", "high-end Pixar 3D animated movie, warm volumetric lighting, vibrant colors")
         scenes_en = story_data["scenes_en"][:num_scenes]
 
-        # 2. Создаём эталонный 3D-кадр с точным сохранением лица и тематическим костюмом
+        # 2. Создаём эталонный 3D-кадр через Nano Banana 2 Edit (максимальное сходство лица)
         bot.edit_message_text(
             f"🎨 Этап 2/4: Создаём 3D-образ {name} и рисуем {num_scenes} сцен с сохранением лица...",
             chat_id,
@@ -61,12 +60,11 @@ def generate_cartoon_video(bot, chat_id, photo_id, name, theme_title, scene_prom
             f"Dress them in: {outfit_prompt}. Scene 1 action: {scenes_en[0]}. Setting: {scene_prompt}. Style: {style_bible}"
         )
         ref_res = fal_client.subscribe(
-            "fal-ai/gpt-image-1/edit-image",
+            "fal-ai/nano-banana-2/edit",
             arguments={
                 "prompt": first_prompt,
                 "image_urls": [photo_url],
-                "image_size": img_size,
-                "quality": "high"
+                "aspect_ratio": aspect
             }
         )
         ref_3d_url = ref_res["images"][0]["url"]
@@ -87,12 +85,11 @@ def generate_cartoon_video(bot, chat_id, photo_id, name, theme_title, scene_prom
                 f"Next scene action: {scenes_en[idx]}. Setting: {scene_prompt}. Style: {style_bible}"
             )
             f_res = fal_client.subscribe(
-                "fal-ai/gpt-image-1/edit-image",
+                "fal-ai/nano-banana-2/edit",
                 arguments={
                     "prompt": next_prompt,
                     "image_urls": [ref_3d_url, prev_url],
-                    "image_size": img_size,
-                    "quality": "medium"
+                    "aspect_ratio": aspect
                 }
             )
             frame_urls.append(f_res["images"][0]["url"])
