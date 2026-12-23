@@ -2,45 +2,44 @@ import os
 import uuid
 import requests
 
-def create_yookassa_payment(amount_rub, description, return_url="https://t.me"):
+def create_yookassa_payment(amount_rub, description, user_id):
     shop_id = os.getenv("YOOKASSA_SHOP_ID")
     secret_key = os.getenv("YOOKASSA_SECRET_KEY")
     if not shop_id or not secret_key:
-        raise ValueError("Ключи YOOKASSA_SHOP_ID или YOOKASSA_SECRET_KEY не найдены на сервере.")
+        return None, None
 
+    url = "https://yookassa.ru"
+    headers = {"Idempotence-Key": str(uuid.uuid4()), "Content-Type": "application/json"}
     payload = {
         "amount": {"value": f"{amount_rub:.2f}", "currency": "RUB"},
+        "confirmation": {"type": "redirect", "return_url": "https://t.me"},
         "capture": True,
-        "confirmation": {"type": "redirect", "return_url": return_url},
         "description": description,
+        "metadata": {"user_id": str(user_id)},
         "receipt": {
             "customer": {"email": "client@fotomultik.ru"},
             "items": [{
                 "description": description[:128],
                 "quantity": "1.00",
                 "amount": {"value": f"{amount_rub:.2f}", "currency": "RUB"},
-                "vat_code": 1
+                "vat_code": 1,
+                "payment_mode": "full_payment",
+                "payment_subject": "service"
             }]
         }
     }
-    res = requests.post(
-        "https://yookassa.ru",
-        json=payload,
-        auth=(shop_id, secret_key),
-        headers={"Idempotence-Key": str(uuid.uuid4())},
-        timeout=20
-    )
-    data = res.json()
-    if res.status_code not in (200, 201):
-        raise RuntimeError(f"Ошибка ЮKassa: {data.get('description', res.text)}")
-    return data["id"], data["confirmation"]["confirmation_url"]
+    resp = requests.post(url, json=payload, auth=(shop_id, secret_key), headers=headers, timeout=20)
+    if resp.status_code in (200, 201):
+        data = resp.json()
+        return data["id"], data["confirmation"]["confirmation_url"]
+    return None, None
 
 def check_yookassa_payment(payment_id):
     shop_id = os.getenv("YOOKASSA_SHOP_ID")
     secret_key = os.getenv("YOOKASSA_SECRET_KEY")
-    res = requests.get(
-        f"https://yookassa.ru{payment_id}",
-        auth=(shop_id, secret_key),
-        timeout=20
-    )
-    return res.json().get("status") == "succeeded"
+    if not shop_id or not secret_key or not payment_id:
+        return False
+    resp = requests.get(f"https://yookassa.ru{payment_id}", auth=(shop_id, secret_key), timeout=15)
+    if resp.status_code == 200:
+        return resp.json().get("status") == "succeeded"
+    return False
