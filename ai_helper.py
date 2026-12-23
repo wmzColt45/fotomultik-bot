@@ -1,4 +1,5 @@
 import os
+import gc
 import time
 import fal_client
 from story_service import wait_fal_job, build_story_and_voice
@@ -23,7 +24,10 @@ def generate_cartoon_video(bot, chat_id, photo_id, name, theme_title, scene_prom
 
     try:
         file_info = bot.get_file(photo_id)
-        photo_url = fal_client.upload(bot.download_file(file_info.file_path), "image/jpeg")
+        photo_bytes = bot.download_file(file_info.file_path)
+        photo_url = fal_client.upload(photo_bytes, "image/jpeg")
+        del photo_bytes
+        gc.collect()
 
         story = build_story_and_voice(photo_url, name, theme_title, scene_prompt, outfit_prompt, num_scenes, target_words, bot, chat_id, msg_id, state)
         name_gen = story["name_gen"]
@@ -31,6 +35,8 @@ def generate_cartoon_video(bot, chat_id, photo_id, name, theme_title, scene_prom
         style_bible = story["style_bible"]
         scenes_en = story["scenes_en"]
         audio_url = story["audio_url"]
+        del story
+        gc.collect()
 
         state["step"] = f"🎨 Создаём 3D-образ {name_gen} (кадр 1 из {num_scenes})"
         state["pct"] = 35
@@ -41,6 +47,8 @@ def generate_cartoon_video(bot, chat_id, photo_id, name, theme_title, scene_prom
         )
         ref_res = wait_fal_job(fal_client.submit("fal-ai/nano-banana-2/edit", arguments={"prompt": first_prompt, "image_urls": [photo_url], "aspect_ratio": aspect}), 120, bot, chat_id, msg_id, state)
         ref_3d_url = ref_res["images"][0]["url"]
+        del ref_res
+        gc.collect()
 
         bot.send_photo(chat_id, ref_3d_url, caption=f"✨ Главный герой {name} в 3D-мире «{theme_title}»!\n\n📖 История: «{narration_ru}»")
 
@@ -54,6 +62,8 @@ def generate_cartoon_video(bot, chat_id, photo_id, name, theme_title, scene_prom
             )
             f_res = wait_fal_job(fal_client.submit("fal-ai/nano-banana-2/edit", arguments={"prompt": next_prompt, "image_urls": [ref_3d_url, frame_urls[-1]], "aspect_ratio": aspect}), 120, bot, chat_id, msg_id, state)
             frame_urls.append(f_res["images"][0]["url"])
+            del f_res
+            gc.collect()
 
         clip_urls = []
         for idx, f_url in enumerate(frame_urls):
@@ -63,7 +73,10 @@ def generate_cartoon_video(bot, chat_id, photo_id, name, theme_title, scene_prom
                 "prompt": f"3D Pixar animation, {scenes_en[idx]}, lively facial expressions, character smiling and moving naturally, smooth camera",
                 "image_url": f_url, "duration": "5", "aspect_ratio": aspect, "resolution": "480p"
             })
-            clip_urls.append(wait_fal_job(v_h, 240, bot, chat_id, msg_id, state)["video"]["url"])
+            v_res = wait_fal_job(v_h, 240, bot, chat_id, msg_id, state)
+            clip_urls.append(v_res["video"]["url"])
+            del v_res
+            gc.collect()
 
         state["step"] = "🎞 Склеиваем сцены и накладываем озвучку"
         state["pct"] = 95
@@ -75,9 +88,13 @@ def generate_cartoon_video(bot, chat_id, photo_id, name, theme_title, scene_prom
             ]
         }), 120, bot, chat_id, msg_id, state)
 
+        final_url = compose_res["video_url"]
+        del compose_res
+        gc.collect()
+
         bot.send_video(
             chat_id,
-            compose_res["video_url"],
+            final_url,
             caption=f"🎉 Ваш персональный 3D-мультфильм «{theme_title}» для {name_gen} готов!",
             supports_streaming=True,
             reply_markup=menu_kb
