@@ -1,6 +1,9 @@
 import json
 import time
+import socket
 import fal_client
+
+socket.setdefaulttimeout(25)
 
 TIPS = [
     "📌 Ничего нажимать не нужно — нейросети уже трудятся над вашим мультфильмом.",
@@ -14,9 +17,6 @@ def wait_fal_job(handler, timeout_sec=180, bot=None, chat_id=None, msg_id=None, 
     last_ui_update = 0
     tick = 0
     while time.time() < deadline:
-        status = handler.status(with_logs=False)
-        if isinstance(status, fal_client.Completed):
-            return handler.get()
         now = time.time()
         if bot and state and (now - last_ui_update >= 12):
             last_ui_update = now
@@ -32,6 +32,12 @@ def wait_fal_job(handler, timeout_sec=180, bot=None, chat_id=None, msg_id=None, 
                 )
             except Exception:
                 pass
+        try:
+            status = handler.status(with_logs=False)
+            if isinstance(status, fal_client.Completed):
+                return handler.get()
+        except Exception as e:
+            print(f"Повтор проверки статуса через 3 сек: {e}", flush=True)
         time.sleep(3)
     raise TimeoutError(f"Сервер нейросети не ответил за {timeout_sec} сек.")
 
