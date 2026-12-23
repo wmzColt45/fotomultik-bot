@@ -6,6 +6,7 @@ from telebot import types
 from dotenv import load_dotenv
 from ai_helper import generate_cartoon_video
 from themes import THEMES
+from payment_service import create_yookassa_payment, check_yookassa_payment
 
 load_dotenv()
 load_dotenv("/app/data/.env")
@@ -184,31 +185,66 @@ def get_aspect(call):
 
 @bot.callback_query_handler(func=lambda call: call.data.startswith("pay_"))
 def confirm_order(call):
-    info = user_data.get(call.message.chat.id, {"name": "Герой", "theme": "🎄 Новогодняя сказка", "aspect": "16:9"})
-    prices = {
-        "pay_15": ("15 секунд (мини-история)", "490 ₽"),
-        "pay_60": ("60 секунд (сюжет + озвучка)", "1 290 ₽"),
-        "pay_90": ("90 секунд (большая сказка)", "1 790 ₽")
+    info = user_data.setdefault(call.message.chat.id, {})
+    plans = {
+        "pay_15": (15, 490, "15 секунд (мини-история)"),
+        "pay_60": (60, 1290, "60 секунд (сюжет + озвучка)"),
+        "pay_90": (90, 1790, "90 секунд (большая сказка)")
     }
-    duration, price = prices[call.data]
+    sec, price, label = plans[call.data]
+    info["duration_sec"] = sec
+    info["price"] = price
+
+    desc = f"3D-мультфильм «{info.get('theme', 'Сказка')}» ({label}) для {info.get('name', 'Героя')}"
+    pay_id, pay_url = create_yookassa_payment(price, desc, call.from_user.id)
+
+    if not pay_url:
+        bot.answer_callback_query(call.id, "⚠️ Проверьте YOOKASSA_SHOP_ID и YOOKASSA_SECRET_KEY на Bothost.", show_alert=True)
+        return
+
+    info["payment_id"] = pay_id
     kb = types.InlineKeyboardMarkup()
-    kb.add(types.InlineKeyboardButton(f"💳 Оплатить {price}", callback_data="checkout_demo"))
+    kb.add(types.InlineKeyboardButton(f"💳 Оплатить {price} ₽ (СБП / Карта)", url=pay_url))
+    kb.add(types.InlineKeyboardButton("✅ Я оплатил — создать мультфильм", callback_data="verify_pay"))
     kb.add(types.InlineKeyboardButton("🏠 Главное меню", callback_data="main_menu"))
     bot.send_message(
         call.message.chat.id,
-        f"🧾 Ваш заказ готов к оплате:\n\n"
+        f"🧾 Счёт сформирован:\n\n"
         f"👤 Герой: {info.get('name')}\n"
         f"🌍 Мир: {info.get('theme')}\n"
         f"📐 Формат: {info.get('aspect', '16:9')}\n"
-        f"⏱ Длительность: {duration}\n"
-        f"💰 Стоимость: {price}",
+        f"⏱ Длительность: {label}\n"
+        f"💰 К оплате: {price} ₽\n\n"
+        f"1️⃣ Нажмите кнопку «Оплатить» (доступны СБП и любые карты).\n"
+        f"2️⃣ После оплаты вернитесь в бот и нажмите «✅ Я оплатил».",
         reply_markup=kb
     )
     bot.answer_callback_query(call.id)
 
-@bot.callback_query_handler(func=lambda call: call.data == "checkout_demo")
-def checkout_demo(call):
-    bot.answer_callback_query(call.id, "Платёжный модуль ЮKassa подключается после активации магазина.", show_alert=True)
+@bot.callback_query_handler(func=lambda call: call.data == "verify_pay")
+def verify_pay(call):
+    info = user_data.get(call.message.chat.id, {})
+    pay_id = info.get("payment_id")
+    if not pay_id:
+        bot.answer_callback_query(call.id, "Счёт не найден. Начните заказ заново.", show_alert=True)
+        return
+
+    if not check_yookassa_payment(pay_id):
+        bot.answer_callback_query(call.id, "⏳ Оплата ещё не поступила. Завершите платёж по ссылке выше и нажмите снова.", show_alert=True)
+        return
+
+    info["payment_id"] = None
+    bot.answer_callback_query(call.id, "✅ Оплата подтверждена! Запускаем студию...")
+    threading.Thread(
+        target=generate_cartoon_video,
+        args=(
+            bot, call.message.chat.id, info.get("photo_id"),
+            info.get("name", "Герой"), info.get("theme"),
+            info.get("scene_prompt"), info.get("outfit_prompt"),
+            main_menu_kb(), info.get("duration_sec", 15), info.get("aspect", "16:9")
+        ),
+        daemon=True
+    ).start()
 
 print("Бот успешно подключился к Telegram и ждёт команд!", flush=True)
 bot.infinity_polling()
