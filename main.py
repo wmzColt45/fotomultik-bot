@@ -10,6 +10,7 @@ load_dotenv("/app/data/.env")
 
 BOT_TOKEN = os.getenv("BOT_TOKEN") or os.getenv("TOKEN") or os.getenv("TELEGRAM_TOKEN")
 SUPPORT_USERNAME = "@FotoMultik_help_bot"
+ADMIN_ID = 888453979
 
 print("=== ЗАПУСК БОТА ===", flush=True)
 print(f"BOT_TOKEN найден: {'ДА' if BOT_TOKEN else 'НЕТ!'}", flush=True)
@@ -23,6 +24,8 @@ user_data = {}
 
 @bot.message_handler(commands=['setkey'])
 def cmd_setkey(message):
+    if message.from_user.id != ADMIN_ID:
+        return
     parts = message.text.split(maxsplit=1)
     if len(parts) < 2 or not parts[1].strip().startswith("fal_"):
         bot.send_message(message.chat.id, "⚠️ Отправьте команду в формате:\n/setkey ваш_ключ_fal_sk_...")
@@ -78,6 +81,8 @@ def cmd_start(message):
 
 @bot.message_handler(commands=['test'])
 def cmd_test(message):
+    if message.from_user.id != ADMIN_ID:
+        return
     user_data[message.chat.id] = {"test_mode": True}
     msg = bot.send_message(
         message.chat.id,
