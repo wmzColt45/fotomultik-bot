@@ -1,9 +1,24 @@
 import os
 import json
 import time
+import asyncio
 import threading
 import requests
 import fal_client
+import edge_tts
+
+def wait_fal_job(handler, timeout_sec=180):
+    deadline = time.time() + timeout_sec
+    while time.time() < deadline:
+        status = handler.status(with_logs=False)
+        if isinstance(status, fal_client.Completed):
+            return handler.get()
+        time.sleep(3)
+    raise TimeoutError(f"Сервер нейросети не ответил за {timeout_sec} сек. Попробуйте повторить через минуту.")
+
+async def _make_voice(text, out_path):
+    communicate = edge_tts.Communicate(text, "ru-RU-SvetlanaNeural", rate="-4%")
+    await communicate.save(out_path)
 
 def generate_cartoon_video(bot, chat_id, photo_id, name, theme_title, scene_prompt, outfit_prompt, menu_kb, duration_sec=15, aspect="16:9"):
     if not os.getenv("FAL_KEY"):
@@ -20,12 +35,11 @@ def generate_cartoon_video(bot, chat_id, photo_id, name, theme_title, scene_prom
         chat_id,
         f"⏳ Заказ принят в работу! (10%)\n"
         f"{state['step']}...\n\n"
-        f"📌 Пожалуйста, ничего не нажимайте и не отправляйте повторно — процесс уже запущен.\n"
-        f"🕒 Обычное время создания мультфильма: 3–10 минут (иногда до 15 мин при высокой нагрузке).\n"
+        f"📌 Пожалуйста, ничего не нажимайте — процесс уже запущен.\n"
+        f"🕒 Обычное время готовности: 3–10 минут (при высокой нагрузке до 15 мин).\n"
         f"💡 Можете спокойно свернуть Telegram — готовый мультфильм придёт сюда сам!"
     )
 
-    # Фоновый живой таймер: обновляет сообщение каждые 15 секунд, чтобы клиент видел работу
     def progress_watcher():
         tips = [
             "📌 Ничего нажимать не нужно — нейросети уже трудятся над вашим мультфильмом.",
@@ -46,7 +60,7 @@ def generate_cartoon_video(bot, chat_id, photo_id, name, theme_title, scene_prom
                 bot.edit_message_text(
                     f"⏳ Создаём ваш мультфильм для {name}... ({state['pct']}%)\n"
                     f"📍 Текущий этап: {state['step']}\n"
-                    f"⏱ Прошло времени: {mins} мин {secs:02d} сек (обычно 3–10 мин, максимум до 15 мин)\n\n"
+                    f"⏱ Прошло времени: {mins} мин {secs:02d} сек (обычно 3–10 мин, до 15 мин)\n\n"
                     f"{tip}",
                     chat_id,
                     status_msg.message_id
@@ -74,7 +88,7 @@ def generate_cartoon_video(bot, chat_id, photo_id, name, theme_title, scene_prom
             f"Верни ответ СТРОГО в чистом JSON без markdown:\n"
             f'{{"narration_ru": "текст озвучки", "style_bible_en": "Pixar 3D movie style, warm lighting", "scenes_en": ["scene 1", "scene 2", "scene 3"]}}'
         )
-        llm_res = fal_client.subscribe(
+        llm_h = fal_client.submit(
             "fal-ai/any-llm/vision",
             arguments={
                 "model": "google/gemini-2.5-flash",
@@ -82,25 +96,21 @@ def generate_cartoon_video(bot, chat_id, photo_id, name, theme_title, scene_prom
                 "image_url": photo_url
             }
         )
+        llm_res = wait_fal_job(llm_h, timeout_sec=60)
         raw_text = llm_res.get("output", "").replace("```json", "").replace("```", "").strip()
         story_data = json.loads(raw_text)
         narration_ru = story_data["narration_ru"]
         style_bible = story_data.get("style_bible_en", "high-end Pixar 3D animated movie, warm volumetric lighting, vibrant colors")
         scenes_en = story_data["scenes_en"][:num_scenes]
 
-        # 2. Быстрая русская озвучка (ElevenLabs Multilingual v2 — работает за 3–5 секунд)
+        # 2. Мгновенная и бесплатная русская озвучка через Edge TTS (1.5 секунды, без очередей!)
         state["step"] = "🎙 Записываем тёплый голос рассказчика на русском языке"
         state["pct"] = 25
-        tts_res = fal_client.subscribe(
-            "fal-ai/elevenlabs/tts/multilingual-v2",
-            arguments={
-                "text": narration_ru,
-                "voice": "Aria",
-                "stability": 0.55,
-                "similarity_boost": 0.75
-            }
-        )
-        audio_url = tts_res["audio"]["url"]
+        voice_file = f"/tmp/voice_{chat_id}_{int(time.time())}.mp3"
+        asyncio.run(_make_voice(narration_ru, voice_file))
+        with open(voice_file, "rb") as vf:
+            audio_url = fal_client.upload(vf.read(), "audio/mpeg")
+        os.remove(voice_file)
 
         # 3. Рисуем эталонный 3D-образ и все сцены с сохранением лица
         state["step"] = f"🎨 Художники ИИ создают 3D-образ {name} (сцена 1 из {num_scenes})"
@@ -110,7 +120,7 @@ def generate_cartoon_video(bot, chat_id, photo_id, name, theme_title, scene_prom
             f"Strictly preserve their exact face, age, gender, eye shape, nose, smile, hair color and hairstyle so they are 100% recognizable. "
             f"Dress them in: {outfit_prompt}. Scene 1 action: {scenes_en[0]}. Setting: {scene_prompt}. Style: {style_bible}"
         )
-        ref_res = fal_client.subscribe(
+        ref_h = fal_client.submit(
             "fal-ai/nano-banana-2/edit",
             arguments={
                 "prompt": first_prompt,
@@ -118,12 +128,13 @@ def generate_cartoon_video(bot, chat_id, photo_id, name, theme_title, scene_prom
                 "aspect_ratio": aspect
             }
         )
+        ref_res = wait_fal_job(ref_h, timeout_sec=120)
         ref_3d_url = ref_res["images"][0]["url"]
 
         bot.send_photo(
             chat_id,
             ref_3d_url,
-            caption=f"✨ Главный герой {name} в 3D-мире «{theme_title}»!\n\n📖 Сценарий: «{narration_ru}»"
+            caption=f"✨ Главный герой {name} в 3D-мире «{theme_title}»!\n\n📖 История: «{narration_ru}»"
         )
 
         frame_urls = [ref_3d_url]
@@ -136,7 +147,7 @@ def generate_cartoon_video(bot, chat_id, photo_id, name, theme_title, scene_prom
                 f"and environment continuity from the second reference image. "
                 f"Next scene action: {scenes_en[idx]}. Setting: {scene_prompt}. Style: {style_bible}"
             )
-            f_res = fal_client.subscribe(
+            f_h = fal_client.submit(
                 "fal-ai/nano-banana-2/edit",
                 arguments={
                     "prompt": next_prompt,
@@ -144,9 +155,10 @@ def generate_cartoon_video(bot, chat_id, photo_id, name, theme_title, scene_prom
                     "aspect_ratio": aspect
                 }
             )
+            f_res = wait_fal_job(f_h, timeout_sec=120)
             frame_urls.append(f_res["images"][0]["url"])
 
-        # 4. Параллельное быстрое 3D-оживление сцен (Seedance 1.0 Lite — 30–45 сек вместо 5 минут!)
+        # 4. Параллельное быстрое 3D-оживление сцен (Seedance 1.0 Lite)
         state["step"] = f"🎬 Оживляем все {len(frame_urls)} сцен в 3D-студии"
         state["pct"] = 75
         handlers = []
@@ -163,7 +175,7 @@ def generate_cartoon_video(bot, chat_id, photo_id, name, theme_title, scene_prom
             )
             handlers.append(h)
 
-        clip_urls = [h.get()["video"]["url"] for h in handlers]
+        clip_urls = [wait_fal_job(h, timeout_sec=240)["video"]["url"] for h in handlers]
 
         # 5. Финальный монтаж видео и русской озвучки
         state["step"] = "🎞 Склеиваем сцены и накладываем русскую озвучку"
@@ -174,7 +186,7 @@ def generate_cartoon_video(bot, chat_id, photo_id, name, theme_title, scene_prom
         ]
         total_ms = len(clip_urls) * 5000
 
-        compose_res = fal_client.subscribe(
+        comp_h = fal_client.submit(
             "fal-ai/ffmpeg-api/compose",
             arguments={
                 "tracks": [
@@ -183,6 +195,7 @@ def generate_cartoon_video(bot, chat_id, photo_id, name, theme_title, scene_prom
                 ]
             }
         )
+        compose_res = wait_fal_job(comp_h, timeout_sec=120)
         final_video_url = compose_res["video_url"]
 
         video_bytes = requests.get(final_video_url).content
