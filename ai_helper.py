@@ -1,6 +1,7 @@
 import os
 import json
 import time
+import threading
 import requests
 import fal_client
 
@@ -12,19 +13,55 @@ def generate_cartoon_video(bot, chat_id, photo_id, name, theme_title, scene_prom
     num_scenes = max(3, duration_sec // 5)
     target_words = int(duration_sec * 2.2)
 
+    state = {"step": "🧠 Режиссёр ИИ изучает фото и пишет персональный сценарий", "pct": 10, "done": False}
+    start_ts = time.time()
+
     status_msg = bot.send_message(
         chat_id,
         f"⏳ Заказ принят в работу! (10%)\n"
-        f"🧠 Режиссёр ИИ изучает фото {name} и пишет персональный сценарий...\n\n"
-        f"💡 Вы можете свернуть Telegram — как только мультфильм будет готов (обычно 3–7 минут), бот сам пришлёт его сюда."
+        f"{state['step']}...\n\n"
+        f"📌 Пожалуйста, ничего не нажимайте и не отправляйте повторно — процесс уже запущен.\n"
+        f"🕒 Обычное время создания мультфильма: 3–10 минут (иногда до 15 мин при высокой нагрузке).\n"
+        f"💡 Можете спокойно свернуть Telegram — готовый мультфильм придёт сюда сам!"
     )
+
+    # Фоновый живой таймер: обновляет сообщение каждые 15 секунд, чтобы клиент видел работу
+    def progress_watcher():
+        tips = [
+            "📌 Ничего нажимать не нужно — нейросети уже трудятся над вашим мультфильмом.",
+            "💡 Можно свернуть или закрыть Telegram — видео придёт сюда уведомлением.",
+            "✨ Каждый кадр создаётся индивидуально под черты лица вашего героя.",
+            "🎬 Студия рендерит плавную 3D-анимацию и сводит звуковую дорожку."
+        ]
+        tick = 0
+        while not state["done"]:
+            time.sleep(15)
+            if state["done"]:
+                break
+            tick += 1
+            elapsed = int(time.time() - start_ts)
+            mins, secs = divmod(elapsed, 60)
+            tip = tips[tick % len(tips)]
+            try:
+                bot.edit_message_text(
+                    f"⏳ Создаём ваш мультфильм для {name}... ({state['pct']}%)\n"
+                    f"📍 Текущий этап: {state['step']}\n"
+                    f"⏱ Прошло времени: {mins} мин {secs:02d} сек (обычно 3–10 мин, максимум до 15 мин)\n\n"
+                    f"{tip}",
+                    chat_id,
+                    status_msg.message_id
+                )
+            except Exception:
+                pass
+
+    threading.Thread(target=progress_watcher, daemon=True).start()
 
     try:
         file_info = bot.get_file(photo_id)
         downloaded_bytes = bot.download_file(file_info.file_path)
         photo_url = fal_client.upload(downloaded_bytes, "image/jpeg")
 
-        # 1. Анализ фото + сценарий с обращением по имени
+        # 1. Анализ фото и сценарий с обращением по имени
         story_prompt = (
             f"Ты режиссёр анимационной студии Pixar/Disney. Изучи человека на фото: определи точный возраст "
             f"(маленький ребёнок, школьник, подросток или взрослый), пол, причёску и черты лица. "
@@ -51,33 +88,23 @@ def generate_cartoon_video(bot, chat_id, photo_id, name, theme_title, scene_prom
         style_bible = story_data.get("style_bible_en", "high-end Pixar 3D animated movie, warm volumetric lighting, vibrant colors")
         scenes_en = story_data["scenes_en"][:num_scenes]
 
-        # 2. Сразу записываем русскую озвучку (стоит $0.01, проверяем звук до запуска видео!)
-        bot.edit_message_text(
-            f"🎙 Записываем голос рассказчика на русском языке... (25%)\n"
-            f"💡 Не переживайте, процесс идёт по плану — можно закрыть чат, видео придёт уведомлением.",
-            chat_id,
-            status_msg.message_id
-        )
+        # 2. Быстрая русская озвучка (ElevenLabs Multilingual v2 — работает за 3–5 секунд)
+        state["step"] = "🎙 Записываем тёплый голос рассказчика на русском языке"
+        state["pct"] = 25
         tts_res = fal_client.subscribe(
-            "fal-ai/minimax/speech-02-hd",
+            "fal-ai/elevenlabs/tts/multilingual-v2",
             arguments={
                 "text": narration_ru,
-                "voice_setting": {
-                    "voice_id": "Russian_BrightHeroine",
-                    "speed": 1.0,
-                    "vol": 1.0
-                },
-                "language_boost": "Russian"
+                "voice": "Aria",
+                "stability": 0.55,
+                "similarity_boost": 0.75
             }
         )
         audio_url = tts_res["audio"]["url"]
 
-        # 3. Рисуем эталонный 3D-кадр и все сцены с сохранением лица
-        bot.edit_message_text(
-            f"🎨 Художники ИИ рисуют 3D-образ {name} — кадр 1 из {num_scenes}... (40%)",
-            chat_id,
-            status_msg.message_id
-        )
+        # 3. Рисуем эталонный 3D-образ и все сцены с сохранением лица
+        state["step"] = f"🎨 Художники ИИ создают 3D-образ {name} (сцена 1 из {num_scenes})"
+        state["pct"] = 40
         first_prompt = (
             f"Transform the exact person in this photo into a 3D Pixar Disney animated movie character. "
             f"Strictly preserve their exact face, age, gender, eye shape, nose, smile, hair color and hairstyle so they are 100% recognizable. "
@@ -96,16 +123,13 @@ def generate_cartoon_video(bot, chat_id, photo_id, name, theme_title, scene_prom
         bot.send_photo(
             chat_id,
             ref_3d_url,
-            caption=f"✨ Главный герой {name} в 3D-мире «{theme_title}»!\n\n📖 История: «{narration_ru}»"
+            caption=f"✨ Главный герой {name} в 3D-мире «{theme_title}»!\n\n📖 Сценарий: «{narration_ru}»"
         )
 
         frame_urls = [ref_3d_url]
         for idx in range(1, len(scenes_en)):
-            bot.edit_message_text(
-                f"🎨 Рисуем сцену {idx + 1} из {num_scenes} с сохранением внешности {name}... ({40 + idx * 10}%)",
-                chat_id,
-                status_msg.message_id
-            )
+            state["step"] = f"🎨 Рисуем сцену {idx + 1} из {num_scenes} с сохранением внешности {name}"
+            state["pct"] = 40 + idx * 10
             prev_url = frame_urls[-1]
             next_prompt = (
                 f"Keep the exact same 3D animated character from the first reference image (identical face, age, hair, outfit: {outfit_prompt}) "
@@ -122,22 +146,19 @@ def generate_cartoon_video(bot, chat_id, photo_id, name, theme_title, scene_prom
             )
             frame_urls.append(f_res["images"][0]["url"])
 
-        # 4. Параллельное оживление всех сцен в Kling (ускоряет рендер в 3 раза!)
-        bot.edit_message_text(
-            f"🎬 Оживляем все {len(frame_urls)} сцен одновременно в 3D-студии... (70%)\n"
-            f"⏳ Это самый творческий этап (занимает 2–4 минуты). Можете свернуть чат — видео придёт сюда само!",
-            chat_id,
-            status_msg.message_id
-        )
+        # 4. Параллельное быстрое 3D-оживление сцен (Seedance 1.0 Lite — 30–45 сек вместо 5 минут!)
+        state["step"] = f"🎬 Оживляем все {len(frame_urls)} сцен в 3D-студии"
+        state["pct"] = 75
         handlers = []
         for idx, f_url in enumerate(frame_urls):
             h = fal_client.submit(
-                "fal-ai/kling-video/v1.6/standard/image-to-video",
+                "fal-ai/bytedance/seedance/v1/lite/image-to-video",
                 arguments={
-                    "prompt": f"3D Pixar feature film animation, {scenes_en[idx]}, lively facial expressions, character talking and smiling, smooth cinematic camera",
+                    "prompt": f"3D Pixar feature film animation, {scenes_en[idx]}, lively facial expressions, character smiling and moving naturally, smooth cinematic camera",
                     "image_url": f_url,
                     "duration": "5",
-                    "aspect_ratio": aspect
+                    "aspect_ratio": aspect,
+                    "resolution": "720p"
                 }
             )
             handlers.append(h)
@@ -145,11 +166,8 @@ def generate_cartoon_video(bot, chat_id, photo_id, name, theme_title, scene_prom
         clip_urls = [h.get()["video"]["url"] for h in handlers]
 
         # 5. Финальный монтаж видео и русской озвучки
-        bot.edit_message_text(
-            f"🎞 Склеиваем сцены и накладываем озвучку... Осталось 15 секунд! (95%)",
-            chat_id,
-            status_msg.message_id
-        )
+        state["step"] = "🎞 Склеиваем сцены и накладываем русскую озвучку"
+        state["pct"] = 95
         video_keyframes = [
             {"url": c_url, "timestamp": i * 5000, "duration": 5000}
             for i, c_url in enumerate(clip_urls)
@@ -168,6 +186,7 @@ def generate_cartoon_video(bot, chat_id, photo_id, name, theme_title, scene_prom
         final_video_url = compose_res["video_url"]
 
         video_bytes = requests.get(final_video_url).content
+        state["done"] = True
         bot.send_video(
             chat_id,
             video_bytes,
@@ -175,9 +194,13 @@ def generate_cartoon_video(bot, chat_id, photo_id, name, theme_title, scene_prom
             supports_streaming=True,
             reply_markup=menu_kb
         )
-        bot.delete_message(chat_id, status_msg.message_id)
+        try:
+            bot.delete_message(chat_id, status_msg.message_id)
+        except Exception:
+            pass
 
     except Exception as e:
+        state["done"] = True
         bot.send_message(
             chat_id,
             f"⚠️ Ошибка при сборке мультфильма:\n{str(e)}"
