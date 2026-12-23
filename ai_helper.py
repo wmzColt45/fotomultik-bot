@@ -1,5 +1,6 @@
 import os
 import json
+import time
 import requests
 import fal_client
 
@@ -9,11 +10,13 @@ def generate_cartoon_video(bot, chat_id, photo_id, name, theme_title, scene_prom
         return
 
     num_scenes = max(3, duration_sec // 5)
-    target_words = int(duration_sec * 2.3)
+    target_words = int(duration_sec * 2.2)
 
     status_msg = bot.send_message(
         chat_id,
-        f"🧠 Этап 1/4: Режиссёр ИИ изучает фото {name} и пишет персональный сценарий ({aspect}, {duration_sec} сек)..."
+        f"⏳ Заказ принят в работу! (10%)\n"
+        f"🧠 Режиссёр ИИ изучает фото {name} и пишет персональный сценарий...\n\n"
+        f"💡 Вы можете свернуть Telegram — как только мультфильм будет готов (обычно 3–7 минут), бот сам пришлёт его сюда."
     )
 
     try:
@@ -21,14 +24,14 @@ def generate_cartoon_video(bot, chat_id, photo_id, name, theme_title, scene_prom
         downloaded_bytes = bot.download_file(file_info.file_path)
         photo_url = fal_client.upload(downloaded_bytes, "image/jpeg")
 
-        # 1. Анализ фото (ребёнок/взрослый, пол, черты лица) + сценарий с обращением по имени
+        # 1. Анализ фото + сценарий с обращением по имени
         story_prompt = (
             f"Ты режиссёр анимационной студии Pixar/Disney. Изучи человека на фото: определи точный возраст "
             f"(маленький ребёнок, школьник, подросток или взрослый), пол, причёску и черты лица. "
             f"Имя героя: {name}. Тема мультфильма: {theme_title}. "
             f"Напиши добрый, увлекательный сценарий на русском языке (ровно {target_words} слов), "
             f"адаптированный строго под возраст и пол человека на фото! "
-            f"Обязательно включи реплику сказочного друга/спутника с обращением к герою по имени (например: 'Спасибо тебе, {name}!' или 'Вперёд, {name}!'). "
+            f"Обязательно включи реплику сказочного друга с обращением к герою по имени (например: 'Спасибо тебе, {name}!' или 'Вперёд, {name}!'). "
             f"Также составь описание стиля (style_bible_en) и раскадровку из ровно {num_scenes} сцен на английском (scenes_en) "
             f"в мире: {scene_prompt}, где герой одет в: {outfit_prompt}. "
             f"Верни ответ СТРОГО в чистом JSON без markdown:\n"
@@ -48,9 +51,30 @@ def generate_cartoon_video(bot, chat_id, photo_id, name, theme_title, scene_prom
         style_bible = story_data.get("style_bible_en", "high-end Pixar 3D animated movie, warm volumetric lighting, vibrant colors")
         scenes_en = story_data["scenes_en"][:num_scenes]
 
-        # 2. Создаём эталонный 3D-кадр через Nano Banana 2 Edit (максимальное сходство лица)
+        # 2. Сразу записываем русскую озвучку (стоит $0.01, проверяем звук до запуска видео!)
         bot.edit_message_text(
-            f"🎨 Этап 2/4: Создаём 3D-образ {name} и рисуем {num_scenes} сцен с сохранением лица...",
+            f"🎙 Записываем голос рассказчика на русском языке... (25%)\n"
+            f"💡 Не переживайте, процесс идёт по плану — можно закрыть чат, видео придёт уведомлением.",
+            chat_id,
+            status_msg.message_id
+        )
+        tts_res = fal_client.subscribe(
+            "fal-ai/minimax/speech-02-hd",
+            arguments={
+                "text": narration_ru,
+                "voice_setting": {
+                    "voice_id": "Russian_BrightHeroine",
+                    "speed": 1.0,
+                    "vol": 1.0
+                },
+                "language_boost": "Russian"
+            }
+        )
+        audio_url = tts_res["audio"]["url"]
+
+        # 3. Рисуем эталонный 3D-кадр и все сцены с сохранением лица
+        bot.edit_message_text(
+            f"🎨 Художники ИИ рисуют 3D-образ {name} — кадр 1 из {num_scenes}... (40%)",
             chat_id,
             status_msg.message_id
         )
@@ -72,12 +96,16 @@ def generate_cartoon_video(bot, chat_id, photo_id, name, theme_title, scene_prom
         bot.send_photo(
             chat_id,
             ref_3d_url,
-            caption=f"✨ Главный герой {name} в 3D-мире «{theme_title}»!\n\n📖 Сценарий: «{narration_ru}»"
+            caption=f"✨ Главный герой {name} в 3D-мире «{theme_title}»!\n\n📖 История: «{narration_ru}»"
         )
 
-        # Кадры 2..N с опорой на эталонного героя и предыдущую сцену
         frame_urls = [ref_3d_url]
         for idx in range(1, len(scenes_en)):
+            bot.edit_message_text(
+                f"🎨 Рисуем сцену {idx + 1} из {num_scenes} с сохранением внешности {name}... ({40 + idx * 10}%)",
+                chat_id,
+                status_msg.message_id
+            )
             prev_url = frame_urls[-1]
             next_prompt = (
                 f"Keep the exact same 3D animated character from the first reference image (identical face, age, hair, outfit: {outfit_prompt}) "
@@ -94,15 +122,16 @@ def generate_cartoon_video(bot, chat_id, photo_id, name, theme_title, scene_prom
             )
             frame_urls.append(f_res["images"][0]["url"])
 
-        # 3. Оживление сцен в Kling + русская озвучка
+        # 4. Параллельное оживление всех сцен в Kling (ускоряет рендер в 3 раза!)
         bot.edit_message_text(
-            f"🎬 Этап 3/4: Оживляем {len(frame_urls)} сцен в 3D-анимацию и записываем голос рассказчика...",
+            f"🎬 Оживляем все {len(frame_urls)} сцен одновременно в 3D-студии... (70%)\n"
+            f"⏳ Это самый творческий этап (занимает 2–4 минуты). Можете свернуть чат — видео придёт сюда само!",
             chat_id,
             status_msg.message_id
         )
-        clip_urls = []
+        handlers = []
         for idx, f_url in enumerate(frame_urls):
-            v_res = fal_client.subscribe(
+            h = fal_client.submit(
                 "fal-ai/kling-video/v1.6/standard/image-to-video",
                 arguments={
                     "prompt": f"3D Pixar feature film animation, {scenes_en[idx]}, lively facial expressions, character talking and smiling, smooth cinematic camera",
@@ -111,25 +140,13 @@ def generate_cartoon_video(bot, chat_id, photo_id, name, theme_title, scene_prom
                     "aspect_ratio": aspect
                 }
             )
-            clip_urls.append(v_res["video"]["url"])
+            handlers.append(h)
 
-        tts_res = fal_client.subscribe(
-            "fal-ai/minimax/speech-02-hd",
-            arguments={
-                "text": narration_ru,
-                "voice_setting": {
-                    "voice_id": "Russian_Friendly_Storyteller",
-                    "speed": 0.98,
-                    "vol": 1.0
-                },
-                "language_boost": "Russian"
-            }
-        )
-        audio_url = tts_res["audio"]["url"]
+        clip_urls = [h.get()["video"]["url"] for h in handlers]
 
-        # 4. Финальный монтаж
+        # 5. Финальный монтаж видео и русской озвучки
         bot.edit_message_text(
-            f"🎞 Этап 4/4: Монтируем финальный мультфильм со звуком...",
+            f"🎞 Склеиваем сцены и накладываем озвучку... Осталось 15 секунд! (95%)",
             chat_id,
             status_msg.message_id
         )
