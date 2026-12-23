@@ -1,14 +1,16 @@
 import os
+import json
+import requests
 import fal_client
 
 def generate_cartoon_video(bot, chat_id, photo_id, name, theme_title, scene_prompt, menu_kb):
     if not os.getenv("FAL_KEY"):
-        bot.send_message(chat_id, "❌ Ошибка: сервер не видит FAL_KEY. Проверьте файл .env на Bothost.")
+        bot.send_message(chat_id, "❌ Ошибка: сервер не видит FAL_KEY.")
         return
 
     status_msg = bot.send_message(
         chat_id,
-        f"🎨 Шаг 1/2: Превращаем {name} в 3D-персонажа мультфильма Pixar...\nОбычно занимает 10–15 секунд."
+        f"🧠 Шаг 1/4: Анализируем фото {name} (возраст, пол, внешность) и пишем персональный сценарий..."
     )
 
     try:
@@ -16,51 +18,148 @@ def generate_cartoon_video(bot, chat_id, photo_id, name, theme_title, scene_prom
         downloaded_bytes = bot.download_file(file_info.file_path)
         photo_url = fal_client.upload(downloaded_bytes, "image/jpeg")
 
-        img_prompt = (
-            f"3D Pixar Disney animated movie still, cute stylized 3D cartoon character portrait of this person, "
-            f"expressive big eyes, warm joyful smile, set in {scene_prompt}, cinematic volumetric lighting, "
-            f"masterpiece 3D render, vibrant colors, 8k"
+        # 1. Анализ фото (ребёнок или взрослый, пол, внешность) + генерация сценария из 3 сцен
+        story_prompt = (
+            f"Посмотри на человека на фото. Определи его примерный возраст (маленький ребёнок, подросток или взрослый), "
+            f"пол и ключевые черты внешности (цвет волос, причёска, одежда). "
+            f"Имя героя: {name}. Тема мультфильма: {theme_title}. "
+            f"Напиши добрый захватывающий мини-сценарий на русском языке для 15-секундного 3D-мультфильма (ровно 35–42 слова, "
+            f"чтобы диктор прочитал за 14 секунд), адаптированный строго под возраст и пол человека на фото! "
+            f"Также напиши 3 коротких промпта на английском для 3 сцен этого сюжета в мире: {scene_prompt}. "
+            f"Верни ответ СТРОГО в формате JSON без markdown:\n"
+            f'{{"narration_ru": "текст озвучки на русском", "scenes_en": ["scene 1 action", "scene 2 action", "scene 3 action"]}}'
         )
-        img_result = fal_client.subscribe(
-            "fal-ai/flux-pulid",
+        llm_res = fal_client.subscribe(
+            "fal-ai/any-llm/vision",
             arguments={
-                "prompt": img_prompt,
-                "reference_image_url": photo_url,
-                "id_weight": 0.9,
-                "image_size": "portrait_4_3"
+                "model": "google/gemini-2.5-flash",
+                "prompt": story_prompt,
+                "image_url": photo_url
             }
         )
-        cartoon_url = img_result["images"][0]["url"]
+        raw_text = llm_res.get("output", "").strip()
+        raw_text = raw_text.replace("```json", "").replace("```", "").strip()
+        story_data = json.loads(raw_text)
+        narration_ru = story_data["narration_ru"]
+        scenes_en = story_data["scenes_en"][:3]
 
-        bot.send_photo(
-            chat_id,
-            cartoon_url,
-            caption=f"✨ 3D-образ героя {name} готов! Начинаем анимацию сцены..."
-        )
-
+        # 2. Создаём эталонный 3D-образ героя (100% сходство лица)
         bot.edit_message_text(
-            f"🎬 Шаг 2/2: Оживляем 3D-сцену «{theme_title}»...\nНейросеть рендерит плавную анимацию (30–60 сек).",
+            f"🎨 Шаг 2/4: Создаём эталонный 3D-образ героя {name} и 3 кадра сюжета...",
             chat_id,
             status_msg.message_id
         )
-
-        vid_prompt = (
-            f"3D Pixar animation, the cute 3D character smiles warmly, looks around in wonder and waves happily, "
-            f"gentle camera movement, magical floating sparkles, {scene_prompt}, smooth high quality animation"
+        base_3d_prompt = (
+            f"Turn the exact person in this photo into a 3D Pixar Disney animated movie character. "
+            f"Strictly preserve their exact face, age, gender, eye shape, nose, smile, hair color and hairstyle. "
+            f"Action: {scenes_en[0]}. Setting: {scene_prompt}. Cinematic lighting, vibrant 3D render, 9:16 vertical"
         )
-        vid_result = fal_client.subscribe(
-            "fal-ai/minimax/video-01/image-to-video",
+        ref_res = fal_client.subscribe(
+            "fal-ai/gpt-image-1/edit-image",
             arguments={
-                "prompt": vid_prompt,
-                "image_url": cartoon_url
+                "prompt": base_3d_prompt,
+                "image_urls": [photo_url],
+                "image_size": "1024x1536",
+                "quality": "medium"
             }
         )
-        video_url = vid_result["video"]["url"]
+        ref_3d_url = ref_res["images"][0]["url"]
 
+        bot.send_photo(
+            chat_id,
+            ref_3d_url,
+            caption=f"✨ Главный герой {name} в 3D готов!\n\n📖 Сюжет: «{narration_ru}»"
+        )
+
+        # Генерируем кадры 2 и 3 по эталонному 3D-персонажу для полного постоянства внешности
+        frame_urls = [ref_3d_url]
+        for idx in range(1, 3):
+            next_prompt = (
+                f"Keep the exact same 3D animated character from the reference image (same face, hair, clothes, age). "
+                f"New scene action: {scenes_en[idx]}. Setting: {scene_prompt}. Pixar 3D movie style, 9:16 vertical"
+            )
+            f_res = fal_client.subscribe(
+                "fal-ai/gpt-image-1/edit-image",
+                arguments={
+                    "prompt": next_prompt,
+                    "image_urls": [ref_3d_url],
+                    "image_size": "1024x1536",
+                    "quality": "medium"
+                }
+            )
+            frame_urls.append(f_res["images"][0]["url"])
+
+        # 3. Оживляем все 3 сцены в видео (по 5 секунд каждая = 15 секунд)
+        bot.edit_message_text(
+            f"🎬 Шаг 3/4: Оживляем все 3 сцены и записываем русский голос рассказчика...",
+            chat_id,
+            status_msg.message_id
+        )
+        clip_urls = []
+        for idx, f_url in enumerate(frame_urls):
+            v_res = fal_client.subscribe(
+                "fal-ai/kling-video/v1.6/standard/image-to-video",
+                arguments={
+                    "prompt": f"3D Pixar animation, {scenes_en[idx]}, natural character movement, expressive emotion, smooth cinematic camera",
+                    "image_url": f_url,
+                    "duration": "5",
+                    "aspect_ratio": "9:16"
+                }
+            )
+            clip_urls.append(v_res["video"]["url"])
+
+        # Озвучка сюжета на русском языке
+        tts_res = fal_client.subscribe(
+            "fal-ai/minimax/speech-02-hd",
+            arguments={
+                "text": narration_ru,
+                "voice_setting": {
+                    "voice_id": "Russian_Friendly_Storyteller",
+                    "speed": 1.0,
+                    "vol": 1.0
+                },
+                "language_boost": "Russian"
+            }
+        )
+        audio_url = tts_res["audio"]["url"]
+
+        # 4. Склеиваем 3 клипа + накладываем русский голос рассказчика
+        bot.edit_message_text(
+            f"🎞 Шаг 4/4: Монтируем финальный мультфильм со звуком...",
+            chat_id,
+            status_msg.message_id
+        )
+        compose_res = fal_client.subscribe(
+            "fal-ai/ffmpeg-api/compose",
+            arguments={
+                "tracks": [
+                    {
+                        "id": "video_track",
+                        "type": "video",
+                        "keyframes": [
+                            {"url": clip_urls[0], "timestamp": 0, "duration": 5000},
+                            {"url": clip_urls[1], "timestamp": 5000, "duration": 5000},
+                            {"url": clip_urls[2], "timestamp": 10000, "duration": 5000}
+                        ]
+                    },
+                    {
+                        "id": "voice_track",
+                        "type": "audio",
+                        "keyframes": [
+                            {"url": audio_url, "timestamp": 0, "duration": 15000}
+                        ]
+                    }
+                ]
+            }
+        )
+        final_video_url = compose_res["video_url"]
+
+        video_bytes = requests.get(final_video_url).content
         bot.send_video(
             chat_id,
-            video_url,
-            caption=f"🎉 Ваш 3D-мультфильм «{theme_title}» для героя {name} готов!",
+            video_bytes,
+            caption=f"🎉 Ваш персональный 3D-мультфильм «{theme_title}» для героя {name} готов!",
+            supports_streaming=True,
             reply_markup=menu_kb
         )
         bot.delete_message(chat_id, status_msg.message_id)
@@ -68,6 +167,6 @@ def generate_cartoon_video(bot, chat_id, photo_id, name, theme_title, scene_prom
     except Exception as e:
         bot.send_message(
             chat_id,
-            f"⚠️ Не удалось завершить генерацию:\n{str(e)}\n\n"
-            f"Если в ошибке указано 'Exhausted balance', пополните баланс в разделе Billing на Fal.ai."
+            f"⚠️ Ошибка при сборке мультфильма:\n{str(e)}"
         )
+
