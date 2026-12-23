@@ -10,7 +10,7 @@ def generate_cartoon_video(bot, chat_id, photo_id, name, theme_title, scene_prom
         return
 
     num_scenes = max(3, duration_sec // 5)
-    target_words = int(duration_sec * 2.2)
+    target_words = int(duration_sec * 1.8)
     state = {"step": "🧠 Режиссёр ИИ изучает фото и пишет сценарий", "pct": 10, "name_gen": name, "start_ts": time.time()}
 
     status_msg = bot.send_message(
@@ -41,8 +41,8 @@ def generate_cartoon_video(bot, chat_id, photo_id, name, theme_title, scene_prom
         state["step"] = f"🎨 Создаём 3D-образ {name_gen} (кадр 1 из {num_scenes})"
         state["pct"] = 35
         first_prompt = (
-            f"Transform the exact person in this photo into a 3D Pixar Disney animated movie character. "
-            f"Strictly preserve their exact face, age, gender, eye shape, nose, smile, hair color and hairstyle so they are 100% recognizable. "
+            f"Create a high-end 3D Pixar Disney animated movie frame featuring the EXACT real person from image 1. "
+            f"100% realistic facial likeness in 3D: strictly preserve their exact real eye shape, eyebrows, nose bridge, lip shape, jawline, skin tone, exact age, hair texture and hairstyle so any family member immediately recognizes them. "
             f"Dress them in: {outfit_prompt}. Scene 1 action: {scenes_en[0]}. Setting: {scene_prompt}. Style: {style_bible}"
         )
         ref_res = wait_fal_job(fal_client.submit("fal-ai/nano-banana-2/edit", arguments={"prompt": first_prompt, "image_urls": [photo_url], "aspect_ratio": aspect}), 120, bot, chat_id, msg_id, state)
@@ -55,12 +55,14 @@ def generate_cartoon_video(bot, chat_id, photo_id, name, theme_title, scene_prom
         frame_urls = [ref_3d_url]
         for idx in range(1, len(scenes_en)):
             state["step"] = f"🎨 Рисуем сцену {idx + 1} из {num_scenes} с сохранением лица {name_gen}"
-            state["pct"] = 40 + idx * 10
+            state["pct"] = 35 + int((idx / num_scenes) * 25)
             next_prompt = (
-                f"Keep the exact same 3D animated character from the first reference image (identical face, age, hair, outfit: {outfit_prompt}) "
-                f"and continuity from the second reference image. Action: {scenes_en[idx]}. Setting: {scene_prompt}. Style: {style_bible}"
+                f"Keep the EXACT real person's facial features, eyes, nose, age and hair from image 1, "
+                f"the exact 3D character outfit ({outfit_prompt}) and companion from image 2, "
+                f"and visual continuity from image 3. "
+                f"Next scene action: {scenes_en[idx]}. Setting: {scene_prompt}. Style: {style_bible}"
             )
-            f_res = wait_fal_job(fal_client.submit("fal-ai/nano-banana-2/edit", arguments={"prompt": next_prompt, "image_urls": [ref_3d_url, frame_urls[-1]], "aspect_ratio": aspect}), 120, bot, chat_id, msg_id, state)
+            f_res = wait_fal_job(fal_client.submit("fal-ai/nano-banana-2/edit", arguments={"prompt": next_prompt, "image_urls": [photo_url, ref_3d_url, frame_urls[-1]], "aspect_ratio": aspect}), 120, bot, chat_id, msg_id, state)
             frame_urls.append(f_res["images"][0]["url"])
             del f_res
             gc.collect()
@@ -68,9 +70,9 @@ def generate_cartoon_video(bot, chat_id, photo_id, name, theme_title, scene_prom
         clip_urls = []
         for idx, f_url in enumerate(frame_urls):
             state["step"] = f"🎬 Оживляем сцену {idx + 1} из {len(frame_urls)} в 3D-студии"
-            state["pct"] = 60 + idx * 10
+            state["pct"] = 60 + int(((idx + 1) / num_scenes) * 33)
             v_h = fal_client.submit("fal-ai/bytedance/seedance/v1/lite/image-to-video", arguments={
-                "prompt": f"3D Pixar animation, {scenes_en[idx]}, lively facial expressions, character smiling and moving naturally, smooth camera",
+                "prompt": f"3D Pixar feature film animation, {scenes_en[idx]}, preserve exact facial structure and likeness without distortion, natural warm smile, smooth cinematic camera",
                 "image_url": f_url, "duration": "5", "aspect_ratio": aspect, "resolution": "480p"
             })
             v_res = wait_fal_job(v_h, 240, bot, chat_id, msg_id, state)
