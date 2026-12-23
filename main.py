@@ -1,5 +1,6 @@
 import os
 import sys
+import threading
 import telebot
 from telebot import types
 from dotenv import load_dotenv
@@ -159,14 +160,18 @@ def get_aspect(call):
     info = user_data.setdefault(call.message.chat.id, {})
     info["aspect"] = aspect
 
-    if info.get("test_mode"):
+        if info.get("test_mode"):
         bot.answer_callback_query(call.id)
-        generate_cartoon_video(
-            bot, call.message.chat.id, info.get("photo_id"),
-            info.get("name", "Герой"), info.get("theme"),
-            info.get("scene_prompt"), info.get("outfit_prompt"),
-            main_menu_kb(), duration_sec=15, aspect=aspect
-        )
+        threading.Thread(
+            target=generate_cartoon_video,
+            args=(
+                bot, call.message.chat.id, info.get("photo_id"),
+                info.get("name", "Герой"), info.get("theme"),
+                info.get("scene_prompt"), info.get("outfit_prompt"),
+                main_menu_kb(), 15, aspect
+            ),
+            daemon=True
+        ).start()
         return
 
     kb = types.InlineKeyboardMarkup()
